@@ -1,0 +1,84 @@
+/*
+  The Pentecostal Assembly School - Election 2026 (11 Dec 2026)
+  6-Candidate EVM Controller for Stemrobo Nano Board
+*/
+
+const int candPins[6] = {2, 3, 4, 5, 6, 7}; // 6 Party Buttons / Touch Sensors
+const int BUZZER_PIN  = 8;                  // Stemrobo Buzzer Module
+const int GREEN_LED   = 9;                  // Green LED (Booth Active / Ready)
+const int RED_LED     = 10;                 // Red LED (Booth Locked)
+
+bool ballotUnlocked = false;
+int lastReading[6];
+
+void setup() {
+  Serial.begin(9600);
+
+  // Initialize all 6 candidate inputs
+  for (int i = 0; i < 6; i++) {
+    pinMode(candPins[i], INPUT);
+    lastReading[i] = digitalRead(candPins[i]); // Calibrate idle state automatically
+  }
+
+  pinMode(BUZZER_PIN, OUTPUT);
+  pinMode(GREEN_LED, OUTPUT);
+  pinMode(RED_LED, OUTPUT);
+
+  // Start in LOCKED state
+  digitalWrite(GREEN_LED, LOW);
+  digitalWrite(RED_LED, HIGH);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  Serial.println("PAS_EVM_READY");
+}
+
+void loop() {
+  // 1. Listen for Unlock Command ('U') from Presiding Officer's Laptop
+  if (Serial.available() > 0) {
+    char cmd = Serial.read();
+    if (cmd == 'U' || cmd == 'u') {
+      // Re-calibrate idle button states before unlocking to prevent false triggers
+      for (int i = 0; i < 6; i++) {
+        lastReading[i] = digitalRead(candPins[i]);
+      }
+      ballotUnlocked = true;
+      digitalWrite(RED_LED, LOW);
+      digitalWrite(GREEN_LED, HIGH);
+      
+      // Short confirmation chirp
+      tone(BUZZER_PIN, 2000, 100);
+    }
+  }
+
+  // 2. Scan the 6 Candidate Buttons ONLY when unlocked
+  if (ballotUnlocked) {
+    for (int i = 0; i < 6; i++) {
+      int currentReading = digitalRead(candPins[i]);
+
+      // Detect state change (works for both Active-HIGH Touch Sensors & Active-LOW Buttons)
+      if (currentReading != lastReading[i]) {
+        delay(40); // Hardware debounce filter
+        if (digitalRead(candPins[i]) == currentReading) {
+          
+          // Lock the EVM immediately so double-voting is impossible
+          ballotUnlocked = false;
+          digitalWrite(GREEN_LED, LOW);
+          digitalWrite(RED_LED, HIGH);
+
+          // Send the winning button number (1 to 6) to the Laptop
+          Serial.print("VOTE:");
+          Serial.println(i + 1);
+
+          // Authentic 1.5-second EVM confirmation beep
+          tone(BUZZER_PIN, 1200);
+          delay(1500);
+          noTone(BUZZER_PIN);
+
+          // 2-second safety cooldown before accepting next laptop command
+          delay(2000);
+          break;
+        }
+      }
+    }
+  }
+}
